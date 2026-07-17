@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,8 +22,18 @@ import (
 )
 
 // initDataMaxAge bounds how old a signed initData payload may be, to blunt
-// replay of a captured payload. Telegram recommends validating auth_date.
-const initDataMaxAge = 24 * time.Hour
+// replay of a captured payload. It is OPT-IN: 0 (the default) disables the
+// check entirely, matching the original behaviour. Enable it by setting
+// INITDATA_MAX_AGE to a Go duration (e.g. "24h"). We deliberately do NOT reject
+// future-dated auth_date — server clock skew must never lock users out.
+var initDataMaxAge = func() time.Duration {
+	if v := os.Getenv("INITDATA_MAX_AGE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return 0
+}()
 
 type contextKey string
 
@@ -86,14 +97,16 @@ func ValidateInitData(initData string, botToken string) (*TelegramInitData, erro
 		return nil, fmt.Errorf("invalid hash")
 	}
 
-	// Reject stale payloads to limit replay of a captured initData.
-	authDateStr := params.Get("auth_date")
-	authDate, err := strconv.ParseInt(authDateStr, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("invalid auth_date")
-	}
-	if age := time.Since(time.Unix(authDate, 0)); age > initDataMaxAge || age < -5*time.Minute {
-		return nil, fmt.Errorf("init data expired")
+	// Optionally reject stale payloads to limit replay (opt-in via INITDATA_MAX_AGE).
+	// Only past-staleness is rejected; future timestamps (clock skew) are allowed.
+	if initDataMaxAge > 0 {
+		authDate, err := strconv.ParseInt(params.Get("auth_date"), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid auth_date")
+		}
+		if age := time.Since(time.Unix(authDate, 0)); age > initDataMaxAge {
+			return nil, fmt.Errorf("init data expired (age=%s)", age)
+		}
 	}
 
 	// Parse user data
