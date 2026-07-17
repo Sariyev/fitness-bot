@@ -72,7 +72,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options?: RequestInit, retried = false): Promise<T> {
   const res = await fetch(path, {
     ...options,
     headers: {
@@ -82,10 +82,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     },
   })
 
-  // On 401 with a token, clear it and retry with initData
-  if (res.status === 401 && authToken) {
+  // On 401 with a token, clear it and retry once with initData. The `retried`
+  // guard prevents an infinite loop if the server keeps returning 401.
+  if (res.status === 401 && authToken && !retried) {
     authToken = null
-    return request(path, options)
+    return request(path, options, true)
   }
 
   if (!res.ok) {

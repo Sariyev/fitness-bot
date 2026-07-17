@@ -40,7 +40,7 @@ func (h *PaymentHandler) Status(w http.ResponseWriter, r *http.Request) {
 
 	jsonResponse(w, http.StatusOK, map[string]interface{}{
 		"is_paid":   user.IsPaid,
-		"price_kzt": 5000,
+		"price_kzt": h.paymentSvc.PriceFor(r.Context(), models.CategoryWorkouts),
 	})
 }
 
@@ -125,6 +125,13 @@ func (h *PaymentHandler) RobokassaResult(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		log.Printf("[ROBOKASSA] callback verification failed: %v", err)
 		http.Error(w, "signature verification failed", http.StatusBadRequest)
+		return
+	}
+
+	// Defense-in-depth: reject callbacks whose amount doesn't match the pending payment.
+	if err := h.paymentSvc.VerifyAmount(r.Context(), paymentID, params["OutSum"]); err != nil {
+		log.Printf("[ROBOKASSA] amount check failed for payment %d: %v", paymentID, err)
+		http.Error(w, "amount verification failed", http.StatusBadRequest)
 		return
 	}
 

@@ -14,13 +14,13 @@ import (
 type Role string
 
 const (
-	RoleBot     Role = "bot"
-	RoleAdmin   Role = "admin"
-	RoleWebApp  Role = "webapp"
+	RoleBot    Role = "bot"
+	RoleWebApp Role = "webapp"
 )
 
 type Config struct {
 	TelegramToken string
+	AppEnv        string // "development" (default) or "production"
 	Debug         bool
 	DBHost        string
 	DBPort        string
@@ -28,8 +28,6 @@ type Config struct {
 	DBPassword    string
 	DBName        string
 	DBSSLMode     string
-	AdminPort     string
-	AdminAPIKey   string
 	WebAppPort    string
 	WebAppURL     string
 
@@ -58,6 +56,7 @@ func Load() *Config {
 
 	return &Config{
 		TelegramToken: getEnv("TELEGRAM_BOT_TOKEN", ""),
+		AppEnv:        getEnv("APP_ENV", "development"),
 		Debug:         getEnv("DEBUG", "false") == "true",
 		DBHost:        getEnv("DB_HOST", "localhost"),
 		DBPort:        getEnv("DB_PORT", "5432"),
@@ -65,8 +64,6 @@ func Load() *Config {
 		DBPassword:    getEnv("DB_PASSWORD", ""),
 		DBName:        getEnv("DB_NAME", ""),
 		DBSSLMode:     getEnv("DB_SSLMODE", "disable"),
-		AdminPort:     getEnv("ADMIN_PORT", "8080"),
-		AdminAPIKey:   getEnv("ADMIN_API_KEY", ""),
 		WebAppPort:    getEnv("WEBAPP_PORT", "8081"),
 		WebAppURL:     getEnv("WEBAPP_URL", ""),
 
@@ -95,6 +92,11 @@ func getEnvInt64(key string, fallback int64) int64 {
 	return fallback
 }
 
+// IsProduction reports whether the app is running with APP_ENV=production.
+func (c *Config) IsProduction() bool {
+	return strings.EqualFold(c.AppEnv, "production")
+}
+
 func (c *Config) GetDatabaseURL() string {
 	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		c.DBUser, c.DBPassword, c.DBHost, c.DBPort, c.DBName, c.DBSSLMode)
@@ -119,14 +121,30 @@ func (c *Config) Validate(role Role) error {
 	switch role {
 	case RoleBot:
 		require("TELEGRAM_BOT_TOKEN", c.TelegramToken)
-	case RoleAdmin:
-		require("ADMIN_API_KEY", c.AdminAPIKey)
 	case RoleWebApp:
 		require("TELEGRAM_BOT_TOKEN", c.TelegramToken)
 	}
 
 	if len(missing) > 0 {
 		return errors.New("missing required env vars: " + strings.Join(missing, ", "))
+	}
+
+	// Production hardening: never run the webapp on the Dummy payment provider,
+	// in Robokassa test mode, or with an unencrypted DB connection.
+	if role == RoleWebApp && c.IsProduction() {
+		var prodErrs []string
+		if c.RobokassaMerchantLogin == "" || c.RobokassaPassword1 == "" || c.RobokassaPassword2 == "" {
+			prodErrs = append(prodErrs, "ROBOKASSA_MERCHANT_LOGIN/PASSWORD1/PASSWORD2 required in production (Dummy provider is not allowed)")
+		}
+		if c.RobokassaIsTest {
+			prodErrs = append(prodErrs, "ROBOKASSA_IS_TEST must be false in production")
+		}
+		if c.DBSSLMode == "" || strings.EqualFold(c.DBSSLMode, "disable") {
+			prodErrs = append(prodErrs, "DB_SSLMODE must not be 'disable' in production")
+		}
+		if len(prodErrs) > 0 {
+			return errors.New("production config errors: " + strings.Join(prodErrs, "; "))
+		}
 	}
 	return nil
 }

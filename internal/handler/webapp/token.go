@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const tokenTTL = 24 * time.Hour
+// tokenTTL is intentionally short; the client transparently re-auths with
+// initData on a 401 (see web/src/api.ts), so a shorter window limits the blast
+// radius of a leaked token without hurting UX.
+const tokenTTL = 4 * time.Hour
 
 type tokenPayload struct {
 	TelegramID int64 `json:"tid"`

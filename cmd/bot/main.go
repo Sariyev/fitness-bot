@@ -5,6 +5,7 @@ import (
 	"fitness-bot/internal/config"
 	"fitness-bot/internal/database"
 	bothandler "fitness-bot/internal/handler/bot"
+	"fitness-bot/internal/logx"
 	"fitness-bot/internal/payment"
 	"fitness-bot/internal/repository"
 	"fitness-bot/internal/service"
@@ -97,7 +98,19 @@ func main() {
 			log.Println("Bot stopped")
 			return
 		case update := <-updates:
-			go router.HandleUpdate(bot, update)
+			go handleUpdateSafe(router, bot, update)
 		}
 	}
+}
+
+// handleUpdateSafe runs one update handler in a goroutine with panic recovery.
+// Without this, a panic in any handler would crash the entire bot process and
+// drop every user's session, not just the one bad update.
+func handleUpdateSafe(router *bothandler.Router, bot *tgbotapi.BotAPI, update tgbotapi.Update) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			logx.Recover("bot.update", rec)
+		}
+	}()
+	router.HandleUpdate(bot, update)
 }
