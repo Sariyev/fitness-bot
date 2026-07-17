@@ -27,6 +27,7 @@ const router = createRouter({
     // { path: '/nutrition/calculator', name: 'macro-calculator', component: () => import('./views/MacroCalculatorView.vue'), meta: { hideNav: true } },
     { path: '/progress', name: 'progress', component: () => import('./views/ProgressView.vue') },
     { path: '/profile', name: 'profile', component: () => import('./views/ProfileView.vue'), meta: { hideNav: true } },
+    { path: '/privacy', name: 'privacy', component: () => import('./views/PrivacyPolicyView.vue'), meta: { hideNav: true } },
     { path: '/payment', name: 'payment', component: () => import('./views/PaymentView.vue'), meta: { hideNav: true } },
     // Legacy module routes
     { path: '/modules', name: 'modules', component: () => import('./views/ModulesView.vue'), meta: { hideNav: true } },
@@ -72,8 +73,9 @@ router.beforeEach(async (to) => {
     return { name: 'today' }
   }
 
-  // Always show onboarding first when app opens
-  if (!onboardingDone && to.name !== 'onboarding') {
+  // Always show onboarding first when app opens.
+  // '/privacy' is whitelisted so the consent link works from the onboarding step.
+  if (!onboardingDone && to.name !== 'onboarding' && to.name !== 'privacy') {
     return { name: 'onboarding' }
   }
   if (onboardingDone && to.name === 'onboarding') {

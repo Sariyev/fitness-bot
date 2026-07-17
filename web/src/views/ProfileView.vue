@@ -195,6 +195,9 @@
       <button v-if="!editing && profile.role === 'admin'" class="btn btn-primary" @click="router.push('/admin')">
         Админ панель
       </button>
+      <button v-if="!editing" class="btn btn-secondary" @click="router.push('/privacy')">
+        Политика и медицинский дисклеймер
+      </button>
       <button v-if="!editing" class="btn btn-secondary" @click="router.push('/')">
         На главную
       </button>
