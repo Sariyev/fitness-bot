@@ -120,6 +120,8 @@ func (r *Router) handleCommand(ctx context.Context, bot *tgbotapi.BotAPI, msg *t
 			return
 		}
 		r.scoreHandler.StartBotReview(ctx, bot, msg.Chat.ID, user)
+	case "privacy":
+		r.handlePrivacy(bot, msg.Chat.ID)
 	default:
 		send(bot, msg.Chat.ID, "Неизвестная команда. Используйте /help для списка команд.")
 	}
@@ -297,6 +299,7 @@ func (r *Router) handleStart(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgb
 		"/buy — Оплатить доступ\n" +
 		"/profile — Мой профиль\n" +
 		"/review — Оставить отзыв\n" +
+		"/privacy — Политика и дисклеймер\n" +
 		"/help — Помощь"
 	send(bot, msg.Chat.ID, text)
 }
@@ -351,6 +354,51 @@ func (r *Router) handleWebApp(bot *tgbotapi.BotAPI, chatID int64) {
 	resp, err := http.Post(apiURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		log.Printf("[BOT] Error sending webapp button: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+}
+
+// handlePrivacy replies with the key medical disclaimer and a button to the full
+// Policy page in the Mini App. The canonical text lives in the Vue page
+// (web/src/views/PrivacyPolicyView.vue); we only mirror the essentials here.
+func (r *Router) handlePrivacy(bot *tgbotapi.BotAPI, chatID int64) {
+	summary := "⚠️ *Медицинский дисклеймер*\n\n" +
+		"Бот и приложение дают общие рекомендации по тренировкам, ЛФК и питанию. " +
+		"Это *не медицинская услуга* и *не заменяет консультацию врача*. " +
+		"Перед началом занятий проконсультируйтесь со специалистом, а при боли или " +
+		"ухудшении самочувствия — прекратите занятие и обратитесь к врачу.\n\n" +
+		"Мы бережно относимся к вашим данным и не передаём их третьим лицам, " +
+		"кроме случаев, необходимых для работы сервиса (Telegram, оплата)."
+
+	if r.webAppURL == "" {
+		msg := tgbotapi.NewMessage(chatID, summary)
+		msg.ParseMode = "Markdown"
+		bot.Send(msg)
+		return
+	}
+
+	payload := map[string]interface{}{
+		"chat_id":    chatID,
+		"text":       summary,
+		"parse_mode": "Markdown",
+		"reply_markup": map[string]interface{}{
+			"inline_keyboard": [][]map[string]interface{}{
+				{
+					{
+						"text":    "📄 Читать полностью",
+						"web_app": map[string]string{"url": r.webAppURL + "/privacy"},
+					},
+				},
+			},
+		},
+	}
+
+	body, _ := json.Marshal(payload)
+	apiURL := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", bot.Token)
+	resp, err := http.Post(apiURL, "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf("[BOT] Error sending privacy button: %v", err)
 		return
 	}
 	defer resp.Body.Close()

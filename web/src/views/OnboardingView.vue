@@ -12,7 +12,12 @@
 
     <!-- Slides -->
     <Transition :name="slideDirection" mode="out-in">
-      <WelcomeSlide v-if="currentSlide === 0" :key="0" />
+      <WelcomeSlide
+        v-if="currentSlide === 0"
+        :key="0"
+        :modelValue="formData.consent"
+        @update:modelValue="formData.consent = $event"
+      />
       <GoalChoiceSlide
         v-else-if="currentSlide === 1"
         :key="1"
@@ -59,7 +64,10 @@ const slideDirection = ref('slide-left')
 const error = ref('')
 const submitting = ref(false)
 
+const CONSENT_KEY = 'privacy_consent'
+
 const formData = reactive({
+  consent: false,
   programType: '',
   fitnessLevel: '',
   // Defaults for fields not asked
@@ -86,6 +94,7 @@ const mainButtonLabels = [
 
 function canProceed(): boolean {
   switch (currentSlide.value) {
+    case 0: return formData.consent
     case 1: return formData.programType !== ''
     case 2: return formData.fitnessLevel !== ''
     default: return true
@@ -95,7 +104,8 @@ function canProceed(): boolean {
 function next() {
   if (!canProceed()) {
     hapticNotification('error')
-    if (currentSlide.value === 1) error.value = 'Выбери направление'
+    if (currentSlide.value === 0) error.value = 'Необходимо согласие для продолжения'
+    else if (currentSlide.value === 1) error.value = 'Выбери направление'
     else if (currentSlide.value === 2) error.value = 'Выбери уровень'
     return
   }
@@ -151,6 +161,7 @@ async function submitRegistration() {
       preferred_time: formData.preferredTime,
       equipment: formData.equipment,
     })
+    try { localStorage.setItem(CONSENT_KEY, '1') } catch { /* ignore */ }
     markRegistered()
     slideDirection.value = 'slide-left'
     currentSlide.value = 3
@@ -181,6 +192,9 @@ onMounted(async () => {
   // Guard against accidental "Закрыть" — the Mini App close button has been
   // a major source of bounce during onboarding.
   setClosingGuard(true)
+
+  // Don't re-ask consent from returning users who already accepted.
+  try { if (localStorage.getItem(CONSENT_KEY) === '1') formData.consent = true } catch { /* ignore */ }
 
   // Pre-fill from existing profile
   try {

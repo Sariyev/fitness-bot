@@ -3,16 +3,19 @@ package webapp
 import (
 	"encoding/json"
 	"io/fs"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 
+	"fitness-bot/internal/logx"
 	"fitness-bot/internal/payment"
 	"fitness-bot/internal/service"
 )
+
+// maxAPIBodyBytes caps the request body for JSON API routes (1 MB). Uploads
+// bypass this via R2 presigned URLs.
+const maxAPIBodyBytes = 1 << 20
 
 type WebAppRouter struct {
 	mux          *http.ServeMux
@@ -79,10 +82,17 @@ func NewRouter(
 func (r *WebAppRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			log.Printf("PANIC %s %s: %v\n%s", req.Method, req.URL.Path, rec, debug.Stack())
+			logx.Recover("webapp.serve "+req.Method+" "+req.URL.Path, rec)
 			jsonError(w, http.StatusInternalServerError, "internal server error")
 		}
 	}()
+
+	// Cap request body size for API routes to avoid memory-exhaustion DoS.
+	// Media uploads go straight to R2 via presigned URLs, not through here,
+	// so a small JSON limit is safe. SPA/static GETs have no body.
+	if strings.HasPrefix(req.URL.Path, "/app/api/") {
+		req.Body = http.MaxBytesReader(w, req.Body, maxAPIBodyBytes)
+	}
 
 	// CORS: lock to the configured Mini App origin in prod. With WEBAPP_URL
 	// unset (local dev / vite proxy), fall back to "*" — fine because the
@@ -107,6 +117,12 @@ func (r *WebAppRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (r *WebAppRouter) setupRoutes() {
 	auth := AuthMiddleware(r.botToken, r.userSvc)
 
+	// Rate limiters for sensitive endpoints (per client IP). Generous enough
+	// not to hit real users, tight enough to blunt brute-force / flooding.
+	authLimiter := newRateLimiter(0.5, 15)   // ~30/min sustained, burst 15
+	payLimiter := newRateLimiter(1, 20)      // ~60/min sustained, burst 20
+	mediaLimiter := newRateLimiter(2, 30)    // presign flood guard
+
 	moduleHandler := NewModuleHandler(r.moduleSvc)
 	progressHandler := NewProgressHandler(r.moduleSvc)
 	paymentHandler := NewPaymentHandler(r.paymentSvc, r.verifier, r.webAppURL)
@@ -121,7 +137,7 @@ func (r *WebAppRouter) setupRoutes() {
 	reviewHandler := NewReviewHandler(r.scoreSvc)
 
 	// Auth — exchanges initData for a session token
-	r.mux.HandleFunc("/app/api/auth", AuthHandler(r.botToken, r.userSvc))
+	r.mux.Handle("/app/api/auth", authLimiter.middleware(http.HandlerFunc(AuthHandler(r.botToken, r.userSvc))))
 
 	// API routes (authenticated)
 	r.mux.Handle("/app/api/modules", auth(http.HandlerFunc(moduleHandler.ListModules)))
@@ -138,7 +154,7 @@ func (r *WebAppRouter) setupRoutes() {
 	r.mux.Handle("/app/api/subscription/status", auth(http.HandlerFunc(moduleHandler.PaymentStatus)))
 	r.mux.Handle("/app/api/payment/status", auth(http.HandlerFunc(paymentHandler.Status)))
 	r.mux.Handle("/app/api/access/status", auth(http.HandlerFunc(accessHandler.GetStatus)))
-	r.mux.Handle("/app/api/payment/pay", auth(http.HandlerFunc(paymentHandler.Pay)))
+	r.mux.Handle("/app/api/payment/pay", payLimiter.middleware(auth(http.HandlerFunc(paymentHandler.Pay))))
 
 	// Robokassa callbacks (unauthenticated — called by Robokassa servers and browser redirects)
 	r.mux.HandleFunc("/app/api/payment/robokassa/result", paymentHandler.RobokassaResult)
@@ -181,7 +197,7 @@ func (r *WebAppRouter) setupRoutes() {
 	// Media (skipped when R2 isn't configured)
 	if r.mediaSvc != nil {
 		mediaHandler := NewMediaHandler(r.mediaSvc)
-		r.mux.Handle("/app/api/media/", auth(http.HandlerFunc(mediaHandler.HandleMediaRoutes)))
+		r.mux.Handle("/app/api/media/", mediaLimiter.middleware(auth(http.HandlerFunc(mediaHandler.HandleMediaRoutes))))
 	}
 
 	// Admin routes (authenticated + admin role required)

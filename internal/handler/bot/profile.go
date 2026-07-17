@@ -65,6 +65,7 @@ func (h *ProfileHandler) HandleHelp(bot *tgbotapi.BotAPI, chatID int64) {
 		"/buy — Оплатить доступ\n" +
 		"/profile — Мой профиль\n" +
 		"/review — Оставить отзыв о боте\n" +
+		"/privacy — Политика и медицинский дисклеймер\n" +
 		"/help — Эта справка"
 
 	msg := tgbotapi.NewMessage(chatID, text)

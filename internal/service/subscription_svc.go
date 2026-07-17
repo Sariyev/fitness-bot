@@ -6,7 +6,9 @@ import (
 	"fitness-bot/internal/payment"
 	"fitness-bot/internal/repository"
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
 )
 
 type PaymentService struct {
@@ -33,6 +35,12 @@ func NewPaymentService(
 		provider:         provider,
 		fallbackPriceKZT: fallbackPriceKZT,
 	}
+}
+
+// PriceFor is the exported accessor for the current category price, used by
+// handlers (e.g. payment status) so clients never see a stale hardcoded price.
+func (s *PaymentService) PriceFor(ctx context.Context, category models.Category) int {
+	return s.priceFor(ctx, category)
 }
 
 // priceFor returns the current price for a category, falling back if the
@@ -134,8 +142,31 @@ func (s *PaymentService) InitiatePayment(ctx context.Context, user *models.User,
 	return result, nil
 }
 
+// VerifyAmount is a defense-in-depth check for async callbacks: it confirms the
+// amount the provider reports matches what we recorded when the payment was
+// created, so a tampered/replayed callback with a different sum is rejected.
+func (s *PaymentService) VerifyAmount(ctx context.Context, paymentID int64, outSum string) error {
+	pmt, err := s.paymentRepo.GetPaymentByID(ctx, paymentID)
+	if err != nil {
+		return fmt.Errorf("payment not found: %w", err)
+	}
+	got, err := strconv.ParseFloat(strings.TrimSpace(outSum), 64)
+	if err != nil {
+		return fmt.Errorf("invalid OutSum %q: %w", outSum, err)
+	}
+	if math.Abs(got-float64(pmt.AmountKZT)) > 0.01 {
+		return fmt.Errorf("amount mismatch: callback=%s expected=%d", outSum, pmt.AmountKZT)
+	}
+	return nil
+}
+
 // ConfirmPayment is called by the Robokassa callback to mark a pending payment
 // as completed and grant the corresponding category access.
+//
+// Order matters: we grant access and set is_paid BEFORE marking the payment
+// completed. If a step fails mid-way, the worst case is "access granted, payment
+// still pending" (a callback retry fixes it), never "paid but no access". All
+// steps are idempotent (grant uses ON CONFLICT DO NOTHING).
 func (s *PaymentService) ConfirmPayment(ctx context.Context, paymentID int64) error {
 	pmt, err := s.paymentRepo.GetPaymentByID(ctx, paymentID)
 	if err != nil {
@@ -144,11 +175,6 @@ func (s *PaymentService) ConfirmPayment(ctx context.Context, paymentID int64) er
 
 	if pmt.Status == "completed" {
 		return nil // idempotent
-	}
-
-	pmt.Status = "completed"
-	if err := s.paymentRepo.UpdatePayment(ctx, pmt); err != nil {
-		return fmt.Errorf("update payment: %w", err)
 	}
 
 	user, err := s.userRepo.GetByID(ctx, pmt.UserID)
@@ -168,5 +194,14 @@ func (s *PaymentService) ConfirmPayment(ctx context.Context, paymentID int64) er
 	}
 
 	user.IsPaid = true
-	return s.userRepo.Update(ctx, user)
+	if err := s.userRepo.Update(ctx, user); err != nil {
+		return fmt.Errorf("update user: %w", err)
+	}
+
+	// Mark completed last, so a failure above never leaves a paid-but-locked user.
+	pmt.Status = "completed"
+	if err := s.paymentRepo.UpdatePayment(ctx, pmt); err != nil {
+		return fmt.Errorf("update payment: %w", err)
+	}
+	return nil
 }

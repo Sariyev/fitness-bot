@@ -28,9 +28,35 @@
       </div>
     </div>
 
+    <label class="consent animate-fade-up delay-4">
+      <input
+        type="checkbox"
+        :checked="modelValue"
+        @change="emit('update:modelValue', ($event.target as HTMLInputElement).checked)"
+      />
+      <span>
+        Я ознакомлен с
+        <a href="#" @click.prevent="openPrivacy">Политикой и медицинским дисклеймером</a>
+        и понимаю, что приложение не заменяет консультацию врача.
+      </span>
+    </label>
+
     <p class="cta animate-fade-up delay-4">Жми НАЧАТЬ 👇</p>
   </div>
 </template>
+
+<script setup lang="ts">
+import { useRouter } from 'vue-router'
+
+defineProps<{ modelValue: boolean }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+
+const router = useRouter()
+
+function openPrivacy() {
+  router.push('/privacy')
+}
+</script>
 
 <style scoped>
 .welcome-slide {
@@ -85,6 +111,30 @@ h1 {
   font-size: 13px;
   color: var(--hint-color);
   margin: 0;
+}
+
+.consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  margin-top: 24px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--hint-color);
+}
+
+.consent input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  accent-color: var(--button-color);
+}
+
+.consent a {
+  color: var(--button-color);
+  text-decoration: underline;
 }
 
 .cta {

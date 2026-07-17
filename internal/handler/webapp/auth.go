@@ -10,13 +10,19 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"log"
 
 	"fitness-bot/internal/models"
 	"fitness-bot/internal/service"
 )
+
+// initDataMaxAge bounds how old a signed initData payload may be, to blunt
+// replay of a captured payload. Telegram recommends validating auth_date.
+const initDataMaxAge = 24 * time.Hour
 
 type contextKey string
 
@@ -78,6 +84,16 @@ func ValidateInitData(initData string, botToken string) (*TelegramInitData, erro
 
 	if !hmac.Equal([]byte(calculatedHash), []byte(hash)) {
 		return nil, fmt.Errorf("invalid hash")
+	}
+
+	// Reject stale payloads to limit replay of a captured initData.
+	authDateStr := params.Get("auth_date")
+	authDate, err := strconv.ParseInt(authDateStr, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid auth_date")
+	}
+	if age := time.Since(time.Unix(authDate, 0)); age > initDataMaxAge || age < -5*time.Minute {
+		return nil, fmt.Errorf("init data expired")
 	}
 
 	// Parse user data

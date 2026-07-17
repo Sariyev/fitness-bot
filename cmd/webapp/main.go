@@ -69,6 +69,11 @@ func main() {
 		verifier = rp
 		log.Println("Payment provider: Robokassa (test:", cfg.RobokassaIsTest, ")")
 	} else {
+		// Config.Validate already blocks this in production, but guard here too
+		// so a Dummy provider can never silently grant free access in prod.
+		if cfg.IsProduction() {
+			log.Fatal("refusing to start: Dummy payment provider selected in production (set ROBOKASSA_* env vars)")
+		}
 		paymentProvider = payment.NewDummyProvider()
 		log.Println("Payment provider: Dummy (instant)")
 	}
