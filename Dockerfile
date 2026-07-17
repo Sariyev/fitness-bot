@@ -9,9 +9,6 @@ RUN go mod tidy
 # Build bot binary
 RUN CGO_ENABLED=0 GOOS=linux go build -o /bot ./cmd/bot
 
-# Build admin binary
-RUN CGO_ENABLED=0 GOOS=linux go build -o /admin ./cmd/admin
-
 # Build webapp binary
 RUN CGO_ENABLED=0 GOOS=linux go build -o /webapp ./cmd/webapp
 
@@ -30,14 +27,6 @@ WORKDIR /app
 COPY --from=builder /bot .
 COPY --from=builder /app/migrations ./migrations
 CMD ["./bot"]
-
-# Admin image
-FROM alpine:3.20 AS admin
-RUN apk --no-cache add ca-certificates
-WORKDIR /app
-COPY --from=builder /admin .
-COPY --from=builder /app/migrations ./migrations
-CMD ["./admin"]
 
 # WebApp image
 FROM alpine:3.20 AS webapp
